@@ -63,6 +63,7 @@ DEFAULTS = {
 
     # Encoding
     "encoder": "auto",           # auto | nvenc | x264
+    "output_size": "1080p",      # 1080p | 1440p | 4K (render.SIZES)
     "quality": 19,               # lower = better (CQ/CRF)
 }
 

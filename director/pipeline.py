@@ -277,8 +277,25 @@ class Project:
                 outs.append(out)
         return outs
 
+    def _note_size(self, log):
+        """Say when the recordings are smaller than the Output size, since they get stretched up."""
+        items = self.plan["segments"] + self.plan["clips"] + ([self.plan["full"]] if self.plan.get("full") else [])
+        rec = next((i["recording"] for i in items if i.get("recording") and os.path.exists(i["recording"])), None)
+        w, h = render.frame(self.cfg)
+        log(f"Output size: {w}x{h}.")
+        if not rec:
+            return
+        try:
+            info = render.probe(rec)
+        except render.RenderError:
+            return
+        if info["height"] and info["height"] < h * 0.95:
+            log(f"  Note: OBS recorded at {info['width']}x{info['height']}, so it's stretched up to {w}x{h} and "
+                f"won't look sharper. Set OBS → Settings → Video → Output Resolution to {w}x{h} for the next race.")
+
     def render_all(self, log, cancel):
         mode = self.plan["mode"]
+        self._note_size(log)
         outs = []
         if mode in ("short", "extended"):
             outs.append(self.render_highlights(log, cancel))

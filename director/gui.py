@@ -274,6 +274,10 @@ class App(tk.Tk):
         v["encoder"] = tk.StringVar()
         ttk.Combobox(row, textvariable=v["encoder"], values=["auto", "nvenc", "x264"], state="readonly",
                      width=8).pack(side="left", padx=6)
+        ttk.Label(row, text="Output size").pack(side="left", padx=(12, 0))
+        v["output_size"] = tk.StringVar()
+        ttk.Combobox(row, textvariable=v["output_size"], values=list(render.SIZES), state="readonly",
+                     width=7).pack(side="left", padx=6)
 
         # OBS
         f = ttk.LabelFrame(inner, text="  OBS connection  ", padding=10)

@@ -24,8 +24,10 @@ Double-click **Start Replay Highlights.bat** (needs Python 3.12 with `pip instal
 
 ## One-time setup
 1. **OBS**: open *Tools → WebSocket Server Settings* and tick *Enable WebSocket server* (it's already on for you). Replay Highlights reads the port and password from OBS automatically.
-2. **OBS scene**: use a *Game Capture* (or Window Capture) source for the iRacing sim, plus desktop audio if you want engine sound. Record at 1920×1080, 60 fps. MKV or MP4 both work.
-3. **iRacing**: run the sim in a window or borderless window at 1920×1080 so OBS can capture it.
+2. **OBS scene**: use a *Game Capture* (or Window Capture) source for the iRacing sim, plus desktop audio if you want engine sound. Record at 60 fps, at the same size as *Output size* (1080p by default) or bigger. MKV or MP4 both work.
+3. **iRacing**: run the sim in a window or borderless window, at 16:9 (e.g. 1920×1080 or 2560×1440), so OBS can capture it.
+
+**Output size** (under *Output*): 1080p, 1440p or 4K. The overlays scale to match. 1440p or 4K uploads look sharper on YouTube, which gives them a higher bitrate even when viewers watch at 1080p, but the files are bigger and editing takes longer. Recording smaller than the output size just stretches it, and the log says so.
 
 ## Making a video
 1. In iRacing, open the race replay (*Results → Watch replay*, or open a saved .rpy file). Wait until it's playing.

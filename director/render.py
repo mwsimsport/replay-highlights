@@ -8,6 +8,14 @@ import subprocess
 
 NO_WINDOW = 0x08000000 if os.name == "nt" else 0
 FPS = 60
+# Output size setting → widescreen frame. Overlays are laid out at 1920x1080 and libass scales them to the frame.
+SIZES = {"1080p": (1920, 1080), "1440p": (2560, 1440), "4K": (3840, 2160)}
+
+
+def frame(cfg, vertical=False):
+    """(width, height) of the finished video for the Output size setting; vertical clips are the same turned 90°."""
+    w, h = SIZES.get((cfg or {}).get("output_size"), SIZES["1080p"])
+    return (h, w) if vertical else (w, h)
 
 
 class RenderError(RuntimeError):
@@ -119,14 +127,16 @@ def encode_clip(cfg, src, start, dur, ass_name, out, cwd, vertical=False, fade=0
         dur = max(1.0, info["duration"] - start)
     vf_fade, af = _fade(dur, fade)
     ass = f",ass={ass_name}" if ass_name else ""
+    w, h = frame(cfg, vertical)
     if vertical:
+        blur = round(40 * w / 1080)
         filt = (f"[0:v]fps={FPS},split=2[a][b];"
-                f"[a]scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920,gblur=sigma=40,"
-                f"eq=brightness=-0.12[bg];[b]scale=1080:-2:flags=lanczos[fg];"
+                f"[a]scale={w}:{h}:force_original_aspect_ratio=increase,crop={w}:{h},gblur=sigma={blur},"
+                f"eq=brightness=-0.12[bg];[b]scale={w}:-2:flags=lanczos[fg];"
                 f"[bg][fg]overlay=(W-w)/2:(H-h)/2,setsar=1{ass}{vf_fade}[v]")
     else:
-        filt = (f"[0:v]scale=1920:1080:flags=lanczos:force_original_aspect_ratio=decrease,"
-                f"pad=1920:1080:(ow-iw)/2:(oh-ih)/2,fps={FPS},setsar=1{ass}{vf_fade}[v]")
+        filt = (f"[0:v]scale={w}:{h}:flags=lanczos:force_original_aspect_ratio=decrease,"
+                f"pad={w}:{h}:(ow-iw)/2:(oh-ih)/2,fps={FPS},setsar=1{ass}{vf_fade}[v]")
     args = ["-ss", f"{start:.3f}", "-t", f"{dur:.3f}", "-i", src]
     if info["has_audio"]:
         filt += f";[0:a:0]aresample=48000{',' + af if af else ''}[a]"
@@ -139,7 +149,7 @@ def encode_clip(cfg, src, start, dur, ass_name, out, cwd, vertical=False, fade=0
 
 
 def encode_card(cfg, ass_name, dur, out, cwd, background="0x0B0D12", vertical=False):
-    size = "1080x1920" if vertical else "1920x1080"
+    size = "{}x{}".format(*frame(cfg, vertical))
     vf, af = _fade(dur, 0.4)
     args = ["-f", "lavfi", "-i", f"color=c={background}:s={size}:r={FPS}:d={dur}",
             "-f", "lavfi", "-t", str(dur), "-i", "anullsrc=r=48000:cl=stereo",

@@ -1,6 +1,6 @@
 """Offline end-to-end test: synthetic race -> moments -> plans -> overlays -> rendered videos.
 
-Usage: python tests/run_offline_test.py <output folder> [--render]
+Usage: python tests/run_offline_test.py <output folder> [--render] [--multiclass] [--size=1440p]
 """
 import os
 import subprocess
@@ -29,6 +29,7 @@ def main():
     out_root = sys.argv[1]
     do_render = "--render" in sys.argv
     multiclass = "--multiclass" in sys.argv
+    size = next((a.split("=", 1)[1] for a in sys.argv if a.startswith("--size=")), "1080p")  # 1080p | 1440p | 4K
     os.makedirs(out_root, exist_ok=True)
     data = make_race(multiclass=multiclass)
     print(f"samples={len(data['samples'])} green={data['green_time']} checkered={data['checkered_time']}")
@@ -37,7 +38,7 @@ def main():
     for mode in ("short", "extended", "social", "full"):
         cfg = dict(config.DEFAULTS)
         cfg.update(mode=mode, output_dir=out_root, focus_drivers=["Kenji Sato"], extended_minutes=10,
-                   social_clips=4, social_clip_seconds=30, full_highlights="short")
+                   social_clips=4, social_clip_seconds=30, full_highlights="short", output_size=size)
         folder = os.path.join(out_root, mode)
         p = Project(cfg, folder)
         p.set_data(data)

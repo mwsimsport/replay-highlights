@@ -35,6 +35,10 @@ BY_SETTING = {
                    "Leave blank to show the track layout instead.",
     "output_dir": "Where the finished videos go. Each race gets its own folder.",
     "encoder": "auto: uses an NVIDIA graphics card if you have one (fast), otherwise the processor (x264, slower).",
+    "output_size": "Size of the finished videos. 1080p suits most people. 1440p or 4K look sharper on YouTube, "
+                   "which streams them at a higher quality even to 1080p viewers, but the files are bigger and "
+                   "editing takes longer. Set OBS to record at the same size or bigger (OBS → Settings → Video → "
+                   "Output Resolution). Vertical clips get the same quality.",
     "obs_auto_password": "Read the WebSocket port and password straight from OBS's own settings, "
                          "so you don't have to type them in.",
     "obs_solo_iracing": "While recording, keep only iRacing's sound in OBS and mute everything else (mic, Discord, "
@@ -82,6 +86,7 @@ BY_TEXT = {
     "Load from replay": "Fill the driver and camera lists from the replay open in iRacing.",
     "…": "Choose the output folder.",
     "Encoder": BY_SETTING["encoder"],
+    "Output size": BY_SETTING["output_size"],
     "Host": BY_SETTING["obs_host"],
     "Port": BY_SETTING["obs_port"],
     "Password": BY_SETTING["obs_password"],

@@ -25,7 +25,8 @@ SET UP (once)
    and reopens it - stop any recording or stream first). Your scenes aren't changed.
    The top right then shows "OBS: ● <version>" in green. "Test OBS" checks again any time.
 5. Have your usual iRacing scene selected in OBS. Replay Highlights records whatever OBS
-   shows, so 1920x1080 at 60 fps works best.
+   shows, so 1920x1080 at 60 fps works best. For sharper YouTube videos, pick 1440p or 4K
+   under Output → Output size and set OBS to record at that size too.
 
 
 MAKING A VIDEO
