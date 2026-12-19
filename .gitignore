@@ -1,0 +1,14 @@
+# personal files: never uploaded
+settings.json
+*.log
+obs_mutes.json
+*.tmp
+
+# builds (zips go up as GitHub Releases instead)
+release/
+build/
+dist/
+*.spec
+
+__pycache__/
+*.pyc
