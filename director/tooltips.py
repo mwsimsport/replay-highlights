@@ -20,6 +20,9 @@ BY_SETTING = {
                          "again as a replay.",
     "show_finishers": "After the winner, show every car in your class crossing the line, and list your whole class "
                       "on the results card. This is added on top of the length you picked.",
+    "focus_share": "How much of the video, apart from the start and finish, goes to the drivers you picked above. The app fills this with their battles, "
+                   "overtakes and incidents first, then shots of them on track. Big crashes still go in. "
+                   "No effect if nobody is picked.",
     "finisher_seconds": "How long each car in your class is on screen as it crosses the line. "
                         "Cars finishing close together share the screen.",
     "overlay_leaderboard": "The running order down the left side of the video.",
@@ -71,6 +74,7 @@ BY_TEXT = {
     "My car": "Which car is yours (your team's car in a team race). Decides which class's finish and results are "
               "shown, and is highlighted on the results card. Found from your iRacing login when it can be; "
               "your pick is saved with each race.",
+    "How much": BY_SETTING["focus_share"],
     "Each car for": BY_SETTING["finisher_seconds"],
     "Leaderboard:": BY_SETTING["board_rows"],
     "rows, keep top": BY_SETTING["board_pinned"],

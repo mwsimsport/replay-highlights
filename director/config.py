@@ -58,6 +58,7 @@ DEFAULTS = {
 
     # Directing
     "focus_drivers": [],         # iRacing UserNames to favour
+    "focus_share": 50,           # % of the highlights they get, as far as they have moments for it
     "camera_groups": [],         # enabled camera group names; empty = sensible defaults
     "battle_gap": 1.0,           # seconds between cars to count as a battle
 

@@ -500,6 +500,20 @@ class RaceModel:
             n += 1
         return out
 
+    def featured_shots(self):
+        """Extra 'car on track' shots of the drivers to feature, so there's always something to show of them."""
+        out = []
+        for n, k in enumerate(sorted(self.focus)):
+            t = self.green + 70 + 7 * n
+            while t < self.checkered - 45:
+                if self.samples[self.idx_at(t)]["surf"][k] == 3 and not self.in_pits(k, t - 2, t + 16) \
+                        and not self.went_off(k, t, t + 16):
+                    out.append({"type": "field", "t": t, "cars": [k], "focus": k,
+                                "pos": self.class_pos(self.idx_at(t), k), "label": f"On track: {self.tag(k, t)}",
+                                "score": 2.0})
+                t += 40
+        return out
+
     def class_leader_shots(self):
         """Shots of each class's leader, for classes that aren't leading overall."""
         out = []
@@ -532,7 +546,8 @@ class RaceModel:
         for n, e in enumerate(events):
             e["id"] = n
         # Numbered after the detected moments so ids in existing saved plans stay valid.
-        for e in self.running_shots() + self.class_leader_shots() + self.finisher_events():
+        for e in self.running_shots() + self.class_leader_shots() + self.finisher_events() \
+                + self.featured_shots():
             e["id"] = len(events)
             events.append(e)
         events.sort(key=lambda e: e["t"])

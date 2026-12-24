@@ -30,7 +30,7 @@ def finisher_timing(cfg):
 # Settings that change which moments are chosen; used to spot an out-of-date plan.
 PLAN_SETTINGS = ["mode", "extended_minutes", "social_clips", "social_clip_seconds", "full_highlights",
                  "focus_drivers", "camera_groups", "battle_gap", "show_finishers",
-                 "multi_crash_share", "finisher_seconds"] + ["weight_" + c for c in CATEGORIES]
+                 "multi_crash_share", "finisher_seconds", "focus_share"] + ["weight_" + c for c in CATEGORIES]
 
 DEFAULT_CAMERAS = ["TV1", "TV2", "TV3", "TV Static", "TV Mixed", "Chase", "Far Chase", "Cockpit",
                    "Roll Bar", "Gyro", "Blimp", "Chopper"]
@@ -43,7 +43,7 @@ ROLE_PATTERNS = {
     "wide": ["chopper", "far chase", "tv static"],  # sees the whole crash, not one car
 }
 BIG_CRASH = 3        # cars involved for a crash to count as big: wide camera, and a replay mid-race
-PLANNER = 2          # raise when the planning itself changes, so saved plans are made again
+PLANNER = 3          # raise when the planning itself changes, so saved plans are made again
 AFTERMATH = 4.0      # seconds to stay on a crash after the last car is caught up in it
 MID_REPLAYS = 3      # most replays of big crashes after the start
 
@@ -110,6 +110,22 @@ def crash_shots(ev, s, e, cams, role, min_shot=6.0):
 
 def _overlaps(a, b, margin=3.0):
     return a["start"] < b["end"] + margin and b["start"] < a["end"] + margin
+
+
+def focus_share(cfg):
+    return min(100, max(0, float(cfg.get("focus_share", 50)))) / 100
+
+
+def featured(ev, model):
+    """True if a driver to feature more is in this moment."""
+    return any(k in model.focus for k in ev["cars"])
+
+
+def main_car(ev, model):
+    """The car to film: one of the drivers to feature if they're in it, else the moment's own."""
+    if ev["focus"] in model.focus:
+        return ev["focus"]
+    return next((k for k in ev["cars"] if k in model.focus), ev["focus"])
 
 
 def get_weights(cfg):
@@ -179,14 +195,15 @@ class Picker:
                 v *= 0.6  # don't keep showing the same fight
         return v
 
-    def next(self, length, taken=()):
-        """Best moment from the category furthest behind its share, or None."""
-        live = [c for c in self.pools if self.pools[c]]
+    def next(self, length, taken=(), only=None):
+        """Best moment from the category furthest behind its share, or None. only: which moments may be used."""
+        pools = {c: [e for e in p if only is None or only(e)] for c, p in self.pools.items()}
+        live = [c for c in pools if pools[c]]
         if not live:
             return None
         cat = min(live, key=lambda c: ((self.spent[c] + length(c) / 2) / self.weights[c], -self.weights[c]))
-        cls = self.classes.next({self.classes.of(e) for e in self.pools[cat]})
-        best = max((e for e in self.pools[cat] if self.classes.of(e) == cls), key=lambda e: self._value(e, taken))
+        cls = self.classes.next({self.classes.of(e) for e in pools[cat]})
+        best = max((e for e in pools[cat] if self.classes.of(e) == cls), key=lambda e: self._value(e, taken))
         self.pools[cat].remove(best)
         return best
 
@@ -278,7 +295,7 @@ def replay_shots(seg, events_by_id, cams, min_shot=3.0):
 
 
 def choose_highlights(model, events, mode, minutes=None, weights=None, classes=None, finishers=(),
-                      multi_share=MULTI_SHARE, timing=FINISHER, replays=True):
+                      multi_share=MULTI_SHARE, timing=FINISHER, replays=True, feature=0.5):
     params = dict(MODES[mode])
     if mode == "extended" and minutes:
         params["target"] = int(minutes) * 60
@@ -355,6 +372,7 @@ def choose_highlights(model, events, mode, minutes=None, weights=None, classes=N
         worst = max((by_id[i] for i in seg["events"]), key=lambda e: e["score"])
         budget -= seg["end"] - seg["start"]
         picker.accept(worst, seg["end"] - seg["start"])
+    want = budget * feature if model.focus else 0  # seconds for the drivers to feature
     # Crashes involving several cars go in first (worst first), using up to half of the time.
     room = budget * multi_share
     for ev in picker.take_multi_car():
@@ -364,16 +382,19 @@ def choose_highlights(model, events, mode, minutes=None, weights=None, classes=N
         if added is not None:
             picker.accept(ev, added)
             room -= added
+            want -= added if featured(ev, model) else 0
             replay_big(ev)
-    while budget > 6:
-        taken = [(s["start"] + s["end"]) / 2 for s in segments]
-        ev = picker.next(length, taken)
-        if ev is None:
-            break
-        added = add(ev)
-        if added is not None:
-            picker.accept(ev, added)
-            replay_big(ev)
+    for only in ((lambda e: featured(e, model)), None):  # the drivers to feature first, then everyone
+        while budget > 6 and (only is None or want > 0):
+            taken = [(s["start"] + s["end"]) / 2 for s in segments]
+            ev = picker.next(length, taken, only)
+            if ev is None:
+                break
+            added = add(ev)
+            if added is not None:
+                picker.accept(ev, added)
+                want -= added
+                replay_big(ev)
     if finishers and "finish" in by_type:
         # Extra to the target length, so the finishers don't push race action out of the video.
         extra = finish_segments(model, events, params, finishers, timing)
@@ -401,7 +422,7 @@ def _merge_overlaps(segments):
             i += 1
 
 
-def choose_clips(model, events, count, seconds, weights=None, classes=None, multi_share=MULTI_SHARE):
+def choose_clips(model, events, count, seconds, weights=None, classes=None, multi_share=MULTI_SHARE, feature=0.5):
     """Pick the best standalone moments for social clips."""
     weights = weights or {c: 5 for c in CATEGORIES}
     clips = []
@@ -433,18 +454,25 @@ def choose_clips(model, events, count, seconds, weights=None, classes=None, mult
         add(by_type["finish"])
     picker = Picker(events, weights, ClassShare(model, classes, typical=1.0))
     room = min(count - len(clips), max(1, int(count * multi_share))) if multi_share > 0 else 0
+    mine = [e for e in events if featured(e, model) and e["type"] in ("overtake", "battle", "incident")
+            and not e.get("excluded")]
+    want = min(len(mine), round((count - len(clips)) * feature)) if mine else 0
+    room = min(room, count - len(clips) - want)
     for ev in picker.take_multi_car():  # the biggest crashes first; skip ones already inside a clip
         if room <= 0:
             break
         if add(ev):
             picker.accept(ev, 1.0)
             room -= 1
-    while len(clips) < count:
-        ev = picker.next(lambda cat: 1.0, [(c["start"] + c["end"]) / 2 for c in clips])
-        if ev is None:
-            break
-        if add(ev):
-            picker.accept(ev, 1.0)
+            want -= 1 if featured(ev, model) else 0
+    for only in ((lambda e: featured(e, model) and e["type"] not in RUNNING), None):
+        while len(clips) < count and (only is None or want > 0):
+            ev = picker.next(lambda cat: 1.0, [(c["start"] + c["end"]) / 2 for c in clips], only)
+            if ev is None:
+                break
+            if add(ev):
+                picker.accept(ev, 1.0)
+                want -= 1
     if len(clips) < count and "start" in by_type:
         add(by_type["start"])
     clips.sort(key=lambda s: s["start"])
@@ -460,8 +488,8 @@ def choose_clips(model, events, count, seconds, weights=None, classes=None, mult
 
 # ---- camera shots --------------------------------------------------------------
 def _shots_for_event(ev, s, e, model, cams):
-    t, k = ev["t"], ev["focus"]
-    typ = ev["type"]
+    t, typ = ev["t"], ev["type"]
+    k = main_car(ev, model) if typ in ("overtake", "battle") else ev["focus"]
     if typ == "start":
         o = model.order(model.idx_at(t))
         mid = o[min(4, len(o) - 1)] if o else k
@@ -494,6 +522,11 @@ def shots_for_segment(seg, events_by_id, model, cams, min_shot=3.0, lead=FINISHE
     evs = sorted((events_by_id[i] for i in seg["events"]), key=lambda x: x["t"])
     flags = [ev for ev in evs if ev["type"] == "finisher"]
     evs = [ev for ev in evs if ev["type"] != "finisher"]
+    first = events_by_id[seg["events"][0]]
+    if featured(first, model) and first["type"] in ("overtake", "battle", "incident"):
+        # Chosen for one of the drivers to feature: stay with them, unless several cars crash.
+        evs = [ev for ev in evs if featured(ev, model) or ev["type"] in ("start", "finish")
+               or (ev["type"] == "incident" and len(ev["cars"]) > 1)]
     raw = []
     for n, ev in enumerate(evs):
         es = s if n == 0 else max(s, ev["t"] - 6)
@@ -528,7 +561,7 @@ def shots_for_segment(seg, events_by_id, model, cams, min_shot=3.0, lead=FINISHE
     return shots
 
 
-def full_race_shots(model, events, cams, highlight_segments=(), weights=None, seed=11, classes=None):
+def full_race_shots(model, events, cams, highlight_segments=(), weights=None, seed=11, classes=None, feature=0.5):
     """Camera direction for recording the whole race at 1x, sharing screen time by weight."""
     weights = weights or {c: 5 for c in CATEGORIES}
     rng = random.Random(seed)
@@ -543,13 +576,20 @@ def full_race_shots(model, events, cams, highlight_segments=(), weights=None, se
     roles = ["tv", "tv", "chase", "tv", "onboard", "tv", "aerial"]
     durations = {"incident": 9, "overtake": 11, "battle": 12, "leader": 11, "field": 11}
     spent = {c: 0.0 for c in CATEGORIES}
+    on_featured = 0.0
     r = 0
     t = start
     segs = sorted(highlight_segments, key=lambda x: x["start"])
 
     def best(pool, cls):
-        pool = [e for e in pool if share.of(e) == cls]
-        return max(pool, key=lambda e: e["score"])["focus"] if pool else None
+        if owed:
+            pool = [e for e in pool if featured(e, model)] or pool
+        if not (owed and pool and featured(pool[0], model)):
+            pool = [e for e in pool if share.of(e) == cls]
+        if not pool:
+            return None
+        top = max(pool, key=lambda e: e["score"])
+        return top["focus"] if top["type"] == "incident" else main_car(top, model)
 
     while t < end:
         seg = next((x for x in segs if x["start"] <= t < x["end"]), None)
@@ -564,16 +604,22 @@ def full_race_shots(model, events, cams, highlight_segments=(), weights=None, se
         due = share.next(share.allowed()) if share.allowed() else None
         order = model.order(model.idx_at(t), due if model.multiclass else None) or model.order(model.idx_at(t))
         front = order[1: max(4, len(order) // 2)] or order
-        favourites = sorted(k for k in model.focus if due is None or model.cars[k]["class_id"] == due)
+        # Are the drivers to feature behind on their share of the screen time?
+        owed = any(k in order or not model.multiclass for k in model.focus) and on_featured < feature * (t - start)
+        favourites = sorted(k for k in model.focus if owed or due is None or model.cars[k]["class_id"] == due)
+        favourites = [k for k in favourites if not model.on_pit_road(k, t) and not model.finished_by(k, t)
+                      and model.samples[model.idx_at(t)]["surf"][k] == 3]
         options = {
             "incident": best([e for e in incidents if t - 1 <= e["t"] <= t + 6], due),
             "overtake": best([e for e in overtakes if t <= e["t"] <= t + 8], due),
             "battle": best([e for e in battles if e["start_t"] <= t <= e["end_t"]], due),
             "leader": order[0] if order else None,
-            "field": (rng.choice(favourites) if favourites and rng.random() < 0.6
+            "field": (rng.choice(favourites) if favourites and owed
                       else rng.choice(front) if front else None),
         }
         live = [c for c in CATEGORIES if weights.get(c, 0) > 0 and options[c] is not None]
+        if owed:
+            live = [c for c in live if options[c] in model.focus] or live
         if live:
             cat = min(live, key=lambda c: ((spent[c] + durations[c] / 2) / weights[c], -weights[c]))
         else:  # nothing allowed is happening right now; the camera still has to be somewhere
@@ -591,6 +637,7 @@ def full_race_shots(model, events, cams, highlight_segments=(), weights=None, se
         dur = max(durations[cat], crash_end(big) + AFTERMATH - t) if big else durations[cat]
         dur = min(dur, max(nxt - t, 0.01))
         spent[cat] += dur
+        on_featured += dur if k in model.focus else 0
         share.spent[model.cars[k]["class_id"]] += dur
         if big:
             shots += [{"t": round(at, 2), "car": c, "group": g} for at, c, g in crash_shots(big, t, t + dur, cams, role)]
@@ -610,20 +657,21 @@ def build_plan(model, events, cfg, camera_groups):
     multi = min(100, max(0, float(cfg.get("multi_crash_share", MULTI_SHARE * 100)))) / 100
     finishers = my_finishers(model, events) if cfg.get("show_finishers", True) else []
     timing = finisher_timing(cfg)
+    feature = focus_share(cfg)
     if mode in ("short", "extended"):
         segs, params = choose_highlights(model, events, mode, cfg.get("extended_minutes"), weights, classes, finishers,
-                                         multi, timing)
+                                         multi, timing, feature=feature)
         plan["params"] = params
         plan["segments"] = segs
     elif mode == "social":
         plan["clips"] = choose_clips(model, events, int(cfg["social_clips"]),
-                                     int(cfg["social_clip_seconds"]), weights, classes, multi)
+                                     int(cfg["social_clip_seconds"]), weights, classes, multi, feature)
     elif mode == "full":
         hl = cfg.get("full_highlights", "short")
         if hl in ("short", "extended"):
             # One continuous recording can't show the same moment twice from another camera.
             segs, params = choose_highlights(model, events, hl, cfg.get("extended_minutes"), weights, classes,
-                                             finishers, multi, timing, replays=False)
+                                             finishers, multi, timing, replays=False, feature=feature)
             plan["params"] = params
             plan["segments"] = segs
     for seg in plan["segments"] + plan["clips"]:
@@ -637,7 +685,7 @@ def build_plan(model, events, cfg, camera_groups):
             directed = finish_segments(model, events, MODES["short"], finishers, timing)
             for seg in directed:
                 seg["shots"] = shots_for_segment(seg, by_id, model, cams, lead=timing[0])
-        shots, s, e = full_race_shots(model, events, cams, directed, weights, classes=classes)
+        shots, s, e = full_race_shots(model, events, cams, directed, weights, classes=classes, feature=feature)
         flagged = {g["id"] for g in finishers}
         plan["full"] = {"start": s, "end": e, "shots": shots, 
                         "events": [ev["id"] for ev in events

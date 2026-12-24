@@ -47,7 +47,7 @@ Or click **Do everything** to run all the steps in order.
 Output goes to `Videos\Replay Highlights\<date> <track> <id>\`. Raw OBS recordings stay wherever OBS saves them.
 
 ## Tips
-- **Drivers to feature more**: select drivers (you, your team) and their moments get picked more often.
+- **Drivers to feature more**: select drivers (you, your team) and set *How much* of the video they get (50% by default). Their battles, overtakes and incidents go in first, then shots of them on track, and the camera follows them in their own fights.
 - **Classes**: in a multiclass race there's a slider per class for its share of the highlights. 0 means never. The start and the overall winner's finish are always shown.
 - **Start crashes**: the start keeps its own camera shots. If a crash involving several cars happens while the start is on screen, it's shown again straight after as a REPLAY, with the camera on the cars involved (up to 2 replays; crashes close together share one). Not in *Full race* videos.
 - **Whole crashes**: a crash with several cars stays on screen until the last car has been caught up in it (up to about 35 seconds), live and in the replay, and the camera moves on to the next cars as it unfolds.
