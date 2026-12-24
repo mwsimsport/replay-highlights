@@ -65,8 +65,18 @@ class DriverLog:
             i -= 1
         return samples[i]["t"]
 
+    def rewind(self):
+        """Forget everything but the first driver of each car."""
+        self.stints = {k: st[:1] for k, st in self.stints.items()}
+
     def data(self):
         return {str(k): st for k, st in self.stints.items() if st}
+
+
+def missing_start(data):
+    """True if the positions begin long after the green flag, so the analysis has to be done again."""
+    green, samples = data.get("green_time"), data.get("samples") or []
+    return bool(samples) and green is not None and samples[0]["t"] > green + 30
 
 
 def _laps_total(race):
@@ -147,6 +157,15 @@ def analyse(ira, log, cancel, progress=None, speed=16, sample_step=0.5):
             t = float(snap["SessionTime"] or 0.0)
             state = int(snap["SessionState"] or 0)
 
+            if t < last_t - 2:
+                # The clock was still showing the time from before the jump to the start. Without this reset,
+                # nothing would be read until the race got back to that time.
+                samples.clear()
+                finished.clear()
+                drivers.rewind()
+                green = checkered = prev_laps = None
+                last_t, swaps = -10.0, 0
+
             if stall_t is None or abs(t - stall_t) > 0.01:
                 stall_t, stall_wall = t, time.time()
             elif time.time() - stall_wall > 8:
@@ -206,6 +225,8 @@ def analyse(ira, log, cancel, progress=None, speed=16, sample_step=0.5):
         raise irc.IRacingError("Cancelled.")
     if len(samples) < 20:
         raise irc.IRacingError("Didn't get enough data from the replay. Is the replay loaded and playable?")
+    if missing_start({"green_time": green, "samples": samples}):
+        raise irc.IRacingError("The start of the race wasn't read properly. Click Analyse replay again.")
 
     # Results are only complete once the replay has reached the end.
     race_now = ira.race_session() or race

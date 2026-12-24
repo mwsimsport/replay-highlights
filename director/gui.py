@@ -13,7 +13,8 @@ from . import __version__, config, planner, render, tooltips, updater
 from .iracing import IRacing
 from .model import full_name
 from .obs import OBS, close_obs, obs_exe, obs_running, open_obs
-from .pipeline import Project, analyse_replay, find_existing
+from .analyse import missing_start
+from .pipeline import BROKEN, Project, analyse_replay, find_existing
 
 LOG_FILE = config.APP_DIR / "replay_highlights.log"
 
@@ -874,6 +875,8 @@ class App(tk.Tk):
     def _need_project(self):
         if not self.project or not self.project.data:
             raise RuntimeError("Analyse the replay first.")
+        if missing_start(self.project.data):
+            raise RuntimeError(BROKEN)
 
     def _step_analyse(self):
         self.log("Analysing… keep iRacing open and don't touch the replay controls.")
@@ -938,7 +941,7 @@ class App(tk.Tk):
 
     def _everything(self):
         def go():
-            if not self.project or not self.project.data:
+            if not self.project or not self.project.data or missing_start(self.project.data):
                 self._step_analyse()
             if not self.project.plan_is_current():
                 self.log(self._step_plan())

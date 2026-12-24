@@ -10,6 +10,10 @@ from .capture import record_all, record_segment
 from .model import RaceModel
 
 
+BROKEN = ("The saved analysis of this race is missing its start, so the video can't be made from it. "
+          "Click Analyse replay again, then Plan, Record and Make video.")
+
+
 def _safe(name):
     return re.sub(r'[<>:"/\\|?*]+', "", name).strip() or "Race"
 
@@ -120,6 +124,8 @@ class Project:
 
     # ---- steps -------------------------------------------------------------------
     def make_plan(self):
+        if analyse_mod.missing_start(self.data):
+            raise RuntimeError(BROKEN)
         self.plan = planner.build_plan(self.model, self.events, self.cfg, self.data.get("camera_groups", []))
         self.save_plan()
         self.save_events()
@@ -294,6 +300,8 @@ class Project:
                 f"won't look sharper. Set OBS → Settings → Video → Output Resolution to {w}x{h} for the next race.")
 
     def render_all(self, log, cancel):
+        if analyse_mod.missing_start(self.data):
+            raise RuntimeError(BROKEN)
         mode = self.plan["mode"]
         self._note_size(log)
         outs = []
