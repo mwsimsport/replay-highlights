@@ -43,6 +43,8 @@ ROLE_PATTERNS = {
     "wide": ["chopper", "far chase", "tv static"],  # sees the whole crash, not one car
 }
 BIG_CRASH = 3        # cars involved for a crash to count as big: wide camera, and a replay mid-race
+PLANNER = 2          # raise when the planning itself changes, so saved plans are made again
+AFTERMATH = 4.0      # seconds to stay on a crash after the last car is caught up in it
 MID_REPLAYS = 3      # most replays of big crashes after the start
 
 
@@ -84,7 +86,26 @@ def event_window(ev, params, model):
         return max(t - pre, model.times[0]), t + post
     if typ == "finish":
         return t - pre, min(t + post, model.times[-1])
+    if typ == "incident" and len(ev["cars"]) > 1:  # stay until the last car has been caught up in it
+        return t - pre, max(t + post, crash_end(ev) + AFTERMATH)
     return t - pre, t + post
+
+
+def crash_end(ev):
+    return ev.get("crash_end", ev["t"] + 3)
+
+
+def crash_shots(ev, s, e, cams, role, min_shot=6.0):
+    """Start on the first car, then move to the next ones as they get caught up in the crash."""
+    shots = [(s, ev["focus"], cams.pick(role))]
+    if len(ev["cars"]) < 2:
+        return shots
+    for t, k in ev.get("hits") or []:
+        at = t - 2.0
+        if k != shots[-1][1] and at - shots[-1][0] >= min_shot and e - at >= 3 \
+                and at >= ev["hits"][0][0] + 1.5:  # never leave before the first contact
+            shots.append((at, k, cams.pick(role)))
+    return shots
 
 
 def _overlaps(a, b, margin=3.0):
@@ -104,6 +125,7 @@ def class_weights(cfg, model):
 
 def plan_settings(cfg, model):
     out = {k: cfg.get(k) for k in PLAN_SETTINGS}
+    out["planner"] = PLANNER
     out["classes"] = {model.class_names[c]: w for c, w in class_weights(cfg, model).items()} if model.multiclass else {}
     out["my_class"] = model.class_names.get(model.my_class) if cfg.get("show_finishers", True) else None
     return out
@@ -214,7 +236,7 @@ def start_replays(model, events, start_seg, weights, share, limit=2):
                      key=lambda e: e["t"])
     piles = []
     for e in crashes:
-        if piles and e["t"] - piles[-1][-1]["t"] <= 8:
+        if piles and e["t"] - max(piles[-1][-1]["t"] + 8, crash_end(piles[-1][-1]) + 2) <= 0:
             piles[-1].append(e)
         else:
             piles.append([e])
@@ -223,11 +245,14 @@ def start_replays(model, events, start_seg, weights, share, limit=2):
 
 
 def replay_segment(pile):
-    """Replay covering a pile-up (crashes a few seconds apart), at most about 22 seconds."""
+    """Replay covering a whole pile-up (crashes a few seconds apart), at most about 45 seconds."""
     pile = sorted(pile, key=lambda e: e["t"])
     worst = max(pile, key=lambda e: e["score"])
     s = max(pile[0]["t"] - 4, worst["t"] - 12)
-    e = max(min(pile[-1]["t"] + 6, s + 22), worst["t"] + 5)
+    last = max(crash_end(x) for x in pile) + AFTERMATH
+    e = max(min(last, s + 40), crash_end(worst) + AFTERMATH)
+    pile = [x for x in pile if s <= x["t"] < e]
+    s = max(s, pile[0]["t"] - 4)
     return {"start": s, "end": e, "events": [x["id"] for x in pile], "replay": True}
 
 
@@ -245,6 +270,9 @@ def replay_shots(seg, events_by_id, cams, min_shot=3.0):
                 shots[-1] = dict(shot, t=shots[-1]["t"])
             continue
         shots.append(shot)
+        until = evs[n + 1]["t"] - 3 if n + 1 < len(evs) else seg["end"]
+        shots += [{"t": round(at, 2), "car": k, "group": g}
+                  for at, k, g in crash_shots(ev, t, until, cams, role)[1:]]
     shots[0]["t"] = round(seg["start"], 2)
     return shots
 
@@ -315,7 +343,8 @@ def choose_highlights(model, events, mode, minutes=None, weights=None, classes=N
                 or ev["id"] in covered:
             return
         pile = [e for e in events if e["type"] == "incident" and len(e["cars"]) > 1 and not e.get("excluded")
-                and picker.classes.of(e) is not None and abs(e["t"] - ev["t"]) <= 8]
+                and picker.classes.of(e) is not None
+                and ev["t"] - 8 <= e["t"] <= max(ev["t"] + 8, crash_end(ev) + 2)]
         seg = replay_segment(pile)
         looks.append(seg)
         covered.update(seg["events"])
@@ -389,6 +418,8 @@ def choose_clips(model, events, count, seconds, weights=None, classes=None, mult
             start = ev["t"]
         else:
             start = ev["t"] - seconds * 0.65
+            if ev["type"] == "incident" and len(ev["cars"]) > 1:  # fit the whole crash in
+                start = min(ev["t"] - 4, max(start, crash_end(ev) + AFTERMATH - seconds))
         start = max(start, model.times[0])
         end = min(start + seconds, model.times[-1])
         clip = {"start": start, "end": end, "events": [ev["id"]], "title": ev["type"].title(), "cars": ev["cars"]}
@@ -455,7 +486,7 @@ def _shots_for_event(ev, s, e, model, cams):
         return [(s, k, cams.pick("tv"))]
     if typ == "field":
         return [(s, k, cams.pick("onboard"))]
-    return [(s, k, cams.pick("wide" if len(ev["cars"]) >= BIG_CRASH else "tv"))]  # incident
+    return crash_shots(ev, s, e, cams, "wide" if len(ev["cars"]) >= BIG_CRASH else "tv")  # incident
 
 
 def shots_for_segment(seg, events_by_id, model, cams, min_shot=3.0, lead=FINISHER[0]):
@@ -469,8 +500,12 @@ def shots_for_segment(seg, events_by_id, model, cams, min_shot=3.0, lead=FINISHE
         new = _shots_for_event(ev, es, e, model, cams)
         if ev["type"] == "finish" and flags and flags[0]["t"] < ev["t"] + 8:
             new = [x for x in new if x[0] <= ev["t"]]  # the finishers' own shots follow
-        raw += new
-    raw = [(max(s, t), k, g, min_shot) for t, k, g in raw if t < e - 1.0]
+        raw += [(ev, *x) for x in new]
+    # Nothing else may take the camera away while several cars are crashing.
+    crashes = [ev for ev in evs if ev["type"] == "incident" and len(ev["cars"]) > 1]
+    raw = [x for x in raw if x[0] in crashes
+           or not any(c["t"] - 6 <= x[1] <= crash_end(c) + 1 for c in crashes)]
+    raw = [(max(s, t), k, g, min_shot) for _, t, k, g in raw if t < e - 1.0]
     prev = next((ev["t"] for ev in evs if ev["type"] == "finish"), None)
     if flags:  # while the finishers come to the line, their cuts win over other moments' cameras
         first = max(s, flags[0]["t"] - lead, prev + 0.8 if prev is not None else s)
@@ -544,8 +579,8 @@ def full_race_shots(model, events, cams, highlight_segments=(), weights=None, se
         else:  # nothing allowed is happening right now; the camera still has to be somewhere
             cat = "leader" if weights.get("leader", 0) > 0 or weights.get("field", 0) <= 0 else "field"
         k = options[cat] if options[cat] is not None else 0
-        big = cat == "incident" and any(e["focus"] == k and len(e["cars"]) >= BIG_CRASH
-                                        for e in incidents if t - 1 <= e["t"] <= t + 6)
+        big = next((e for e in incidents if cat == "incident" and t - 1 <= e["t"] <= t + 6 and e["focus"] == k
+                    and len(e["cars"]) >= BIG_CRASH), None)
         if big:
             role = "wide"
         elif cat in ("incident", "overtake") or model.on_pit_road(k, t):
@@ -553,10 +588,14 @@ def full_race_shots(model, events, cams, highlight_segments=(), weights=None, se
         else:
             role = roles[r % len(roles)]
             r += 1
-        dur = min(durations[cat], max(nxt - t, 0.01))
+        dur = max(durations[cat], crash_end(big) + AFTERMATH - t) if big else durations[cat]
+        dur = min(dur, max(nxt - t, 0.01))
         spent[cat] += dur
         share.spent[model.cars[k]["class_id"]] += dur
-        shots.append({"t": round(t, 2), "car": k, "group": cams.pick(role)})
+        if big:
+            shots += [{"t": round(at, 2), "car": c, "group": g} for at, c, g in crash_shots(big, t, t + dur, cams, role)]
+        else:
+            shots.append({"t": round(t, 2), "car": k, "group": cams.pick(role)})
         t += dur
     return shots, start, end
 

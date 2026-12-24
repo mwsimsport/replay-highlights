@@ -367,10 +367,11 @@ class RaceModel:
             if clusters and inc["t"] - clusters[-1]["t_last"] <= 4:
                 c = clusters[-1]
                 c["t_last"] = inc["t"]
+                c["marks"].append((inc["t"], k))
                 if k not in c["cars"]:
                     c["cars"].append(k)
             else:
-                clusters.append({"t": inc["t"], "t_last": inc["t"], "cars": [k]})
+                clusters.append({"t": inc["t"], "t_last": inc["t"], "cars": [k], "marks": [(inc["t"], k)]})
         events = []
         for c in clusters:
             t, focus = c["t"], c["cars"][0]
@@ -390,10 +391,46 @@ class RaceModel:
             names = " & ".join(self.name(k, t) for k in c["cars"][:3])
             ev = {"type": "incident", "t": t, "cars": c["cars"], "focus": focus, "pos": before,
                   "label": f"Incident: {names}"}
+            ev["hits"], ev["crash_end"] = self._crash_span(c["marks"], len(c["cars"]) > 1)
             ev["score"] = (4.0 + 3.0 * (len(c["cars"]) - 1) + 0.3 * min(lost, 10)) \
                 * min(pos_factor(before), 1.6) * self._bonus(c["cars"], t)
             events.append(ev)
         return events
+
+    def _off_time(self, k, a, b):
+        """When car k first leaves the track between a and b, or None."""
+        for i in range(max(1, self.idx_at(a)), self.idx_at(b) + 1):
+            if self.samples[i]["surf"][k] == 0 and self.samples[i - 1]["surf"][k] == 3:
+                return self.times[i]
+        return None
+
+    def _crash_span(self, marks, several, longest=35.0):
+        """([(time, car)] as each car gets caught up in it, time the last one does).
+
+        iRacing's markers come a few seconds before the contact, and a pile-up has a chain of them. Cars that
+        go off at the same place without a marker of their own (avoiding it, or late arrivals) keep it going.
+        """
+        first = marks[0][0]
+        hits, seen = [], set()
+        for t, k in marks:
+            if k not in seen:
+                seen.add(k)
+                hits.append((self._off_time(k, t - 1, t + 9) or t + 3, k))
+        hits.sort()
+        end = max([h[0] for h in hits] + [marks[-1][0] + 3])
+        if several:
+            spots = [self.samples[self.idx_at(t)]["pct"][k] for t, k in hits]
+            spots = [p for p in spots if p >= 0]
+            for i in range(max(1, self.idx_at(hits[0][0])), len(self.samples)):
+                t, now, before = self.times[i], self.samples[i], self.samples[i - 1]
+                if t > end + 4 or t > first + longest:
+                    break
+                for k in range(self.n):
+                    if now["surf"][k] != 0 or before["surf"][k] != 3:
+                        continue
+                    if any(abs((now["pct"][k] - p + 0.5) % 1.0 - 0.5) < 0.03 for p in spots):
+                        end = max(end, t)
+        return [(round(t, 2), k) for t, k in hits], round(min(end, first + longest), 2)
 
     def start_event(self):
         i = self.idx_at(self.green)
